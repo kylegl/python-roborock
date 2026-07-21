@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import types
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from functools import cached_property
@@ -343,8 +344,76 @@ class HomeDataRoom(RoborockBase):
 
 @dataclass
 class HomeDataScene(RoborockBase):
+    """A routine (scene) and its descriptive Web API definition.
+
+    Routine payloads vary between firmware versions and regions, so the raw
+    response is retained while convenience accessors parse only known JSON
+    containers. Execution and lifecycle state are not inferred from this data.
+    """
+
     id: int
     name: str
+    param: Any | None = field(default=None, compare=False)
+    enabled: Any | None = field(default=None, compare=False)
+    extra: Any | None = field(default=None, compare=False)
+    type: Any | None = field(default=None, compare=False)
+    raw_data: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]):
+        """Create a scene while retaining the exact source payload."""
+        scene = super().from_dict(data)
+        if scene is not None:
+            scene.raw_data = deepcopy(data)
+        return scene
+
+    @staticmethod
+    def _parsed_object(value: Any) -> dict[str, Any] | None:
+        if isinstance(value, dict):
+            return deepcopy(value)
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    @property
+    def parsed_param(self) -> dict[str, Any] | None:
+        """Return the JSON object in ``param``, or ``None`` if it is not one."""
+        return self._parsed_object(self.param)
+
+    @property
+    def actions(self) -> list[dict[str, Any]]:
+        """Return ordered action items when the scene has the known container shape."""
+        param = self.parsed_param
+        action = param.get("action") if param is not None else None
+        items = action.get("items") if isinstance(action, dict) else None
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            return []
+        return deepcopy(items)
+
+    @classmethod
+    def parsed_action_param(cls, action: dict[str, Any]) -> dict[str, Any] | None:
+        """Safely parse an action's JSON object payload."""
+        return cls._parsed_object(action.get("param"))
+
+    @property
+    def unknown_fields(self) -> dict[str, Any]:
+        """Return unmodeled source fields without discarding their original names."""
+        known_fields = {field.name for field in dataclasses.fields(self)}
+        return {key: deepcopy(value) for key, value in self.raw_data.items() if _decamelize(key) not in known_fields}
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize the scene without dropping unmodeled or source-only fields."""
+        data = deepcopy(self.raw_data)
+        data.update({"id": self.id, "name": self.name})
+        for key in ("param", "enabled", "extra", "type"):
+            value = getattr(self, key)
+            if value is not None or key in data:
+                data[key] = deepcopy(value)
+        return data
 
 
 @dataclass

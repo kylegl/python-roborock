@@ -9,6 +9,7 @@ import pytest
 from roborock.data.containers import (
     HomeData,
     HomeDataDevice,
+    HomeDataScene,
     RoborockBase,
     RoborockCategory,
     UserData,
@@ -18,6 +19,7 @@ from roborock.data.containers import (
 from roborock.roborock_message import RoborockDataProtocol, RoborockMessageProtocol
 from tests.mock_data import (
     HOME_DATA_RAW,
+    HOME_DATA_SCENES_RAW,
     K_VALUE,
     LOCAL_KEY,
     USER_DATA,
@@ -170,6 +172,92 @@ def test_user_data():
     assert ud.rriot.r.l == "https://wood-us.roborock.com"
     assert ud.tuya_device_state == 2
     assert ud.avatarurl == "https://files.roborock.com/iottest/default_avatar.png"
+
+
+def test_scene_preserves_rich_routine_definition() -> None:
+    """A scene retains the ordered, descriptive definition returned by the Web API."""
+    raw_scene = HOME_DATA_SCENES_RAW[0]
+    scene = HomeDataScene.from_dict(raw_scene)
+
+    assert scene.id == 1234567
+    assert scene.name == "My plan"
+    assert scene.param == raw_scene["param"]
+    assert scene.enabled is True
+    assert scene.extra is None
+    assert scene.type == "WORKFLOW"
+    assert scene.raw_data == raw_scene
+    assert scene.as_dict() == raw_scene
+
+    actions = scene.actions
+    assert [action["id"] for action in actions] == [5, 4]
+    assert [action["finishDpIds"] for action in actions] == [[130], [130]]
+
+    whole_home = scene.parsed_action_param(actions[0])
+    assert whole_home is not None
+    assert whole_home["method"] == "do_scenes_app_start"
+    assert whole_home["params"] == [
+        {
+            "fan_power": 104,
+            "water_box_mode": 200,
+            "mop_mode": 300,
+            "mop_template_id": 300,
+            "repeat": 1,
+            "auto_dustCollection": 1,
+            "source": 101,
+        }
+    ]
+
+    segments = scene.parsed_action_param(actions[1])
+    assert segments is not None
+    segment_settings = segments["params"]["data"][0]
+    assert [segment["sid"] for segment in segment_settings["segs"]] == [19, 18, 22, 21, 16]
+    assert segment_settings["fan_power"] == 105
+    assert segment_settings["water_box_mode"] == 201
+    assert segment_settings["mop_mode"] == 300
+    assert segment_settings["mop_template_id"] == 300
+    assert segment_settings["repeat"] == 1
+    assert segment_settings["clean_order_mode"] == 1
+    assert segment_settings["auto_dry"] == 1
+    assert segment_settings["auto_dustCollection"] == 1
+
+
+def test_scene_tolerates_malformed_and_unknown_data() -> None:
+    """Firmware variants remain inspectable even when param cannot be parsed."""
+    raw_scene: dict[str, Any] = {
+        "id": 7,
+        "name": "Variant",
+        "param": "{not-json",
+        "enabled": "firmware-specific",
+        "regionField": {"future": True},
+    }
+
+    scene = HomeDataScene.from_dict(raw_scene)
+
+    assert scene.parsed_param is None
+    assert scene.actions == []
+    assert scene.raw_data == raw_scene
+    assert scene.unknown_fields == {"regionField": {"future": True}}
+    assert scene.as_dict() == raw_scene
+    assert scene == HomeDataScene(id=7, name="Variant")
+
+    raw_scene["regionField"]["future"] = False
+    assert scene.raw_data["regionField"] == {"future": True}
+
+
+def test_scene_accepts_unknown_parsed_param_shapes() -> None:
+    """Unknown JSON shapes are preserved without being treated as known actions."""
+    raw_scene: dict[str, Any] = {
+        "id": 8,
+        "name": "Future variant",
+        "param": {"firmwareShape": [1, 2, 3]},
+    }
+    scene = HomeDataScene.from_dict(raw_scene)
+
+    assert scene.parsed_param == {"firmwareShape": [1, 2, 3]}
+    assert scene.actions == []
+    assert scene.as_dict() == raw_scene
+    assert scene.parsed_action_param({"param": "not-json"}) is None
+    assert scene.parsed_action_param({"param": {"future": True}}) == {"future": True}
 
 
 def test_home_data():

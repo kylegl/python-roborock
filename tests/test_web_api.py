@@ -16,7 +16,7 @@ from roborock.web_api import (
     _compact_json,
     _get_hawk_authentication,
 )
-from tests.mock_data import HOME_DATA_RAW, USER_DATA
+from tests.mock_data import HOME_DATA_RAW, HOME_DATA_SCENES_RAW, USER_DATA
 
 pytest_plugins = [
     "tests.fixtures.web_api_fixtures",
@@ -70,15 +70,11 @@ async def test_get_scenes():
     """Test that we can get scenes"""
     api = RoborockApiClient(username="test_user@gmail.com")
     ud = await api.pass_login("password")
-    sc = await api.get_scenes(ud, "123456")
-    assert sc == [
-        HomeDataScene.from_dict(
-            {
-                "id": 1234567,
-                "name": "My plan",
-            }
-        )
-    ]
+    scenes = await api.get_scenes(ud, "123456")
+
+    assert scenes == [HomeDataScene(id=1234567, name="My plan")]
+    assert scenes[0].raw_data == HOME_DATA_SCENES_RAW[0]
+    assert [action["id"] for action in scenes[0].actions] == [5, 4]
 
 
 async def test_execute_scene(mock_rest):
